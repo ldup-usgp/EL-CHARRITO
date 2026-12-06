@@ -5,7 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>El Charrito | Realidad aumentada</title>
 <style>
-html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#161b18;font-family:system-ui,sans-serif;color:#fff}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent;font-family:system-ui,sans-serif;color:#fff}
+#ar-container{position:fixed;inset:0;overflow:hidden;isolation:isolate;background:#000;z-index:0}
+#ar-container > video{z-index:0!important;pointer-events:none}
+#ar-container > a-scene{position:absolute!important;inset:0;width:100%;height:100%;z-index:1;background:transparent!important}
+#ar-container canvas.a-canvas{background:transparent!important}
+.a-enter-vr,.a-enter-ar{display:none!important}
 #start-screen{position:fixed;inset:0;z-index:10000;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;background:#143e2b;box-sizing:border-box}
 #start-screen[hidden], [hidden]{display:none!important} h1{font-size:clamp(32px,8vw,54px);margin:0 0 12px} p{max-width:340px;line-height:1.5}
 button{font:600 16px system-ui,sans-serif;border:0;border-radius:30px;padding:13px 23px;color:#143e2b;background:#fff;cursor:pointer}button:disabled{opacity:.5;cursor:default}
@@ -59,16 +64,18 @@ if (window.AFRAME) {
 </head>
 <body>
 <video id="packed-video" src="./video_alpha.mp4" preload="auto" muted playsinline webkit-playsinline loop aria-hidden="true"></video>
-<div id="start-screen"><h1>El Charrito</h1><p id="intro">Descubre la animación. Activa la cámara y enfoca la imagen de la exposición.</p><button id="start" disabled>Iniciar realidad aumentada</button></div>
+<div id="start-screen"><h1>El Charrito</h1><p id="intro">Descubre la animación. Activa la cámara y enfoca la imagen de la exposición.</p><button id="start" disabled>Iniciar realidad aumentada</button><small style="margin-top:16px;opacity:.7">Versión 2 · Cámara corregida</small></div>
 <div id="status" role="status" hidden></div>
 <button id="sound" hidden>Activar sonido</button>
-<a-scene mindar-image="imageTargetSrc: ./targets.mind; autoStart: false; uiLoading: no; uiScanning: no; uiError: no;" vr-mode-ui="enabled: false" device-orientation-permission-ui="enabled: false" renderer="alpha: true; antialias: true;" embedded>
+<div id="ar-container">
+<a-scene background="transparent: true" mindar-image="imageTargetSrc: ./targets.mind; autoStart: false; uiLoading: no; uiScanning: no; uiError: no;" xr-mode-ui="enabled: false" device-orientation-permission-ui="enabled: false" renderer="alpha: true; antialias: true;" embedded>
   <a-camera position="0 0 0" look-controls="enabled: false"></a-camera>
   <a-entity id="target" mindar-image-target="targetIndex: 0">
     <!-- Posición y tamaño provisionales: ajustar después de la prueba. -->
     <a-entity id="charrito" packed-alpha position="0 0 0.01" scale="1 1 1" visible="false"></a-entity>
   </a-entity>
 </a-scene>
+</div>
 <script>
 (() => {
   const scene=document.querySelector('a-scene'), video=document.getElementById('packed-video');
@@ -79,7 +86,11 @@ if (window.AFRAME) {
   const say=(text)=>{status.textContent=text;status.hidden=!text;};
   const updateSound=()=>{sound.textContent=video.muted?'Activar sonido':'Silenciar sonido';};
   const fail=(message)=>{video.pause();say(message);sound.hidden=true;};
-  const ready=()=>{start.disabled=false;};
+  const ready=()=>{
+    scene.object3D.background=null;
+    if(scene.renderer) scene.renderer.setClearColor(0x000000,0);
+    start.disabled=false;
+  };
   if(!window.AFRAME || !AFRAME.systems['mindar-image-system']) {
     intro.textContent='No se pudo cargar el motor AR. Comprueba tu conexión y recarga la página.';
     return;
@@ -95,7 +106,11 @@ if (window.AFRAME) {
     try {Promise.resolve(scene.systems['mindar-image-system'].start()).catch(()=>fail('No se pudo iniciar AR. Revisa los permisos y recarga la página.'));}
     catch(e){fail('No se pudo iniciar AR. Revisa los permisos y recarga la página.');}
   });
-  scene.addEventListener('arReady',()=>{if(!found)say('Enfoca la imagen de la exposición');});
+  scene.addEventListener('arReady',()=>{
+    scene.object3D.background=null;
+    if(scene.renderer) scene.renderer.setClearColor(0x000000,0);
+    if(!found)say('Enfoca la imagen de la exposición');
+  });
   scene.addEventListener('arError',()=>fail('No se pudo activar AR. Comprueba los permisos de cámara y recarga.'));
   target.addEventListener('targetFound',()=>{
     found=true;charrito.setAttribute('visible',true);sound.hidden=false;updateSound();say('');
