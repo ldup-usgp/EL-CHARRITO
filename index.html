@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>El Charrito | Realidad aumentada</title>
+<style>
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#161b18;font-family:system-ui,sans-serif;color:#fff}
+#start-screen{position:fixed;inset:0;z-index:10000;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;background:#143e2b;box-sizing:border-box}
+#start-screen[hidden], [hidden]{display:none!important} h1{font-size:clamp(32px,8vw,54px);margin:0 0 12px} p{max-width:340px;line-height:1.5}
+button{font:600 16px system-ui,sans-serif;border:0;border-radius:30px;padding:13px 23px;color:#143e2b;background:#fff;cursor:pointer}button:disabled{opacity:.5;cursor:default}
+#status{position:fixed;z-index:9999;top:calc(env(safe-area-inset-top,0px) + 14px);left:50%;transform:translateX(-50%);max-width:85vw;width:max-content;padding:10px 16px;background:rgba(0,0,0,.72);border-radius:20px;font-size:14px;text-align:center;pointer-events:none}
+#sound{position:fixed;z-index:9999;bottom:calc(env(safe-area-inset-bottom,0px) + 20px);left:50%;transform:translateX(-50%);white-space:nowrap;box-shadow:0 2px 12px #0005}
+#packed-video{position:fixed;width:1px;height:1px;left:0;top:0;opacity:0;pointer-events:none}
+</style>
+<script src="https://aframe.io/releases/1.5.0/aframe.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image-aframe.prod.js"></script>
+<script>
+if (window.AFRAME) {
+  AFRAME.registerComponent('packed-alpha', {
+    init: function () {
+      const T = AFRAME.THREE;
+      const video = document.getElementById('packed-video');
+      const texture = new T.VideoTexture(video);
+      texture.flipY = true;
+      texture.minFilter = T.LinearFilter;
+      texture.magFilter = T.LinearFilter;
+      texture.generateMipmaps = false;
+      const material = new T.ShaderMaterial({
+        uniforms: { movie: { value: texture }, halfTexelY: { value: 0.5 / 1672 } },
+        vertexShader: `varying vec2 vUv;
+          void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`,
+        fragmentShader: `uniform sampler2D movie;
+          uniform float halfTexelY;
+          varying vec2 vUv;
+          void main(){
+            float y = mix(halfTexelY, 0.5-halfTexelY, vUv.y);
+            vec3 rgb = texture2D(movie, vec2(vUv.x, y+0.5)).rgb;
+            vec3 mask = texture2D(movie, vec2(vUv.x, y)).rgb;
+            float a = clamp(dot(mask,vec3(0.2126,0.7152,0.0722)),0.0,1.0);
+            if (a < 0.015) discard;
+            gl_FragColor=vec4(rgb,a);
+          }`,
+        transparent:true, depthWrite:false, side:T.DoubleSide, toneMapped:false
+      });
+      const mesh = new T.Mesh(new T.PlaneGeometry(1,836/1116),material);
+      this.el.setObject3D('mesh',mesh);
+      this.mesh=mesh; this.texture=texture; this.material=material;
+      this.onMetadata=()=>{if(video.videoHeight) material.uniforms.halfTexelY.value=0.5/video.videoHeight;};
+      video.addEventListener('loadedmetadata',this.onMetadata); this.onMetadata();
+    },
+    remove: function(){
+      document.getElementById('packed-video').removeEventListener('loadedmetadata',this.onMetadata);
+      this.el.removeObject3D('mesh');this.mesh.geometry.dispose();this.material.dispose();this.texture.dispose();
+    }
+  });
+}
+</script>
+</head>
+<body>
+<video id="packed-video" src="./video_alpha.mp4" preload="auto" muted playsinline webkit-playsinline loop aria-hidden="true"></video>
+<div id="start-screen"><h1>El Charrito</h1><p id="intro">Descubre la animación. Activa la cámara y enfoca la imagen de la exposición.</p><button id="start" disabled>Iniciar realidad aumentada</button></div>
+<div id="status" role="status" hidden></div>
+<button id="sound" hidden>Activar sonido</button>
+<a-scene mindar-image="imageTargetSrc: ./targets.mind; autoStart: false; uiLoading: no; uiScanning: no; uiError: no;" vr-mode-ui="enabled: false" device-orientation-permission-ui="enabled: false" renderer="alpha: true; antialias: true;" embedded>
+  <a-camera position="0 0 0" look-controls="enabled: false"></a-camera>
+  <a-entity id="target" mindar-image-target="targetIndex: 0">
+    <!-- Posición y tamaño provisionales: ajustar después de la prueba. -->
+    <a-entity id="charrito" packed-alpha position="0 0 0.01" scale="1 1 1" visible="false"></a-entity>
+  </a-entity>
+</a-scene>
+<script>
+(() => {
+  const scene=document.querySelector('a-scene'), video=document.getElementById('packed-video');
+  const target=document.getElementById('target'), charrito=document.getElementById('charrito');
+  const start=document.getElementById('start'), intro=document.getElementById('intro'), screen=document.getElementById('start-screen');
+  const status=document.getElementById('status'), sound=document.getElementById('sound');
+  let found=false, started=false;
+  const say=(text)=>{status.textContent=text;status.hidden=!text;};
+  const updateSound=()=>{sound.textContent=video.muted?'Activar sonido':'Silenciar sonido';};
+  const fail=(message)=>{video.pause();say(message);sound.hidden=true;};
+  const ready=()=>{start.disabled=false;};
+  if(!window.AFRAME || !AFRAME.systems['mindar-image-system']) {
+    intro.textContent='No se pudo cargar el motor AR. Comprueba tu conexión y recarga la página.';
+    return;
+  }
+  if(scene.hasLoaded) ready(); else scene.addEventListener('loaded',ready,{once:true});
+  start.addEventListener('click',()=>{
+    if(started)return;
+    if(!window.isSecureContext || !navigator.mediaDevices?.getUserMedia){intro.textContent='Abre esta página publicada con HTTPS para poder activar la cámara.';return;}
+    started=true;start.disabled=true;screen.hidden=true;say('Preparando la cámara…');
+    video.muted=true;
+    // Inicia la reproducción dentro del gesto del usuario, para Safari.
+    video.play().then(()=>{if(!found)video.pause();}).catch(()=>{});
+    try {Promise.resolve(scene.systems['mindar-image-system'].start()).catch(()=>fail('No se pudo iniciar AR. Revisa los permisos y recarga la página.'));}
+    catch(e){fail('No se pudo iniciar AR. Revisa los permisos y recarga la página.');}
+  });
+  scene.addEventListener('arReady',()=>{if(!found)say('Enfoca la imagen de la exposición');});
+  scene.addEventListener('arError',()=>fail('No se pudo activar AR. Comprueba los permisos de cámara y recarga.'));
+  target.addEventListener('targetFound',()=>{
+    found=true;charrito.setAttribute('visible',true);sound.hidden=false;updateSound();say('');
+    if(video.readyState>0)video.currentTime=0;
+    video.play().catch(()=>{if(!found)return;video.muted=true;updateSound();video.play().catch(()=>{if(found)say('Toca Activar sonido para iniciar el video');});});
+  });
+  target.addEventListener('targetLost',()=>{
+    found=false;charrito.setAttribute('visible',false);video.pause();sound.hidden=true;say('Vuelve a enfocar la imagen');
+  });
+  sound.addEventListener('click',()=>{
+    if(!found)return;video.muted=!video.muted;updateSound();
+    video.play().then(()=>{if(found)say('');}).catch(()=>{video.muted=true;updateSound();if(found)say('El navegador bloqueó la reproducción. Toca de nuevo.');});
+  });
+  video.addEventListener('error',()=>{if(started)say('No se pudo cargar video_alpha.mp4. Comprueba el nombre del archivo.');else intro.textContent='No se pudo cargar video_alpha.mp4. Comprueba el nombre del archivo.';});
+})();
+</script>
+</body>
+</html>
