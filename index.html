@@ -15,7 +15,9 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent
 #start-screen[hidden], [hidden]{display:none!important} h1{font-size:clamp(32px,8vw,54px);margin:0 0 12px} p{max-width:340px;line-height:1.5}
 button{font:600 16px system-ui,sans-serif;border:0;border-radius:30px;padding:13px 23px;color:#143e2b;background:#fff;cursor:pointer}button:disabled{opacity:.5;cursor:default}
 #status{position:fixed;z-index:9999;top:calc(env(safe-area-inset-top,0px) + 14px);left:50%;transform:translateX(-50%);max-width:85vw;width:max-content;padding:10px 16px;background:rgba(0,0,0,.72);border-radius:20px;font-size:14px;text-align:center;pointer-events:none}
-#sound{position:fixed;z-index:9999;bottom:calc(env(safe-area-inset-bottom,0px) + 20px);left:50%;transform:translateX(-50%);white-space:nowrap;box-shadow:0 2px 12px #0005}
+#audio-notice{position:fixed;z-index:9998;bottom:calc(env(safe-area-inset-bottom,0px) + 20px);left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:12px;width:max-content;max-width:calc(100vw - 32px);box-sizing:border-box;padding:13px 17px;border-radius:16px;background:rgba(20,62,43,.96);box-shadow:0 2px 12px #0005;pointer-events:none;line-height:1.35;animation:notice-in .25s ease-out}
+#audio-notice svg{flex:none;width:26px;height:26px}#audio-notice strong,#audio-notice span{display:block}#audio-notice strong{font-size:15px}#audio-notice span{font-size:13px;margin-top:3px}
+@keyframes notice-in{from{opacity:0;transform:translate(-50%,8px)}to{opacity:1;transform:translate(-50%,0)}}
 #packed-video{position:fixed;width:1px;height:1px;left:0;top:0;opacity:0;pointer-events:none}
 </style>
 <script src="https://aframe.io/releases/1.5.0/aframe.min.js"></script>
@@ -63,16 +65,16 @@ if (window.AFRAME) {
 </script>
 </head>
 <body>
-<video id="packed-video" src="./video_alpha.mp4" preload="auto" muted playsinline webkit-playsinline loop aria-hidden="true"></video>
-<div id="start-screen"><h1>El Charrito</h1><p id="intro">Descubre la animación. Activa la cámara y enfoca la imagen de la exposición.</p><button id="start" disabled>Iniciar realidad aumentada</button><small style="margin-top:16px;opacity:.7">Versión 2 · Cámara corregida</small></div>
+<video id="packed-video" src="./video_alpha.mp4" preload="auto" playsinline webkit-playsinline loop aria-hidden="true"></video>
+<div id="start-screen"><h1>El Charrito</h1><p id="intro">Descubre la animación. Activa la cámara y enfoca la imagen de la exposición.</p><button id="start" disabled>Iniciar realidad aumentada</button></div>
 <div id="status" role="status" hidden></div>
-<button id="sound" hidden>Activar sonido</button>
+<div id="audio-notice" role="status" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4V5Z"/><path d="M15 9a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12"/></svg><div><strong>Experiencia con audio</strong><span>Sube el volumen de tu dispositivo.</span></div></div>
 <div id="ar-container">
 <a-scene background="transparent: true" mindar-image="imageTargetSrc: ./targets.mind; autoStart: false; uiLoading: no; uiScanning: no; uiError: no;" xr-mode-ui="enabled: false" device-orientation-permission-ui="enabled: false" renderer="alpha: true; antialias: true;" embedded>
   <a-camera position="0 0 0" look-controls="enabled: false"></a-camera>
   <a-entity id="target" mindar-image-target="targetIndex: 0">
-    <!-- Posición y tamaño provisionales: ajustar después de la prueba. -->
-    <a-entity id="charrito" packed-alpha position="0 0 0.01" scale="1 1 1" visible="false"></a-entity>
+    <!-- Tamaño aumentado un 50 %, conservando la posición y proporciones. -->
+    <a-entity id="charrito" packed-alpha position="0 0 0.01" scale="1.5 1.5 1.5" visible="false"></a-entity>
   </a-entity>
 </a-scene>
 </div>
@@ -81,11 +83,13 @@ if (window.AFRAME) {
   const scene=document.querySelector('a-scene'), video=document.getElementById('packed-video');
   const target=document.getElementById('target'), charrito=document.getElementById('charrito');
   const start=document.getElementById('start'), intro=document.getElementById('intro'), screen=document.getElementById('start-screen');
-  const status=document.getElementById('status'), sound=document.getElementById('sound');
-  let found=false, started=false;
+  const status=document.getElementById('status'), notice=document.getElementById('audio-notice');
+  let found=false, started=false, noticeShown=false, needsGesture=false, failed=false;
+  let audioContext=null, gain=null, mediaSource=null, noticeTimer=0, playbackGeneration=0;
   const say=(text)=>{status.textContent=text;status.hidden=!text;};
-  const updateSound=()=>{sound.textContent=video.muted?'Activar sonido':'Silenciar sonido';};
-  const fail=(message)=>{video.pause();say(message);sound.hidden=true;};
+  const gate=(on)=>{if(gain)gain.gain.value=on?1:0;};
+  const showNotice=()=>{if(noticeShown)return;noticeShown=true;notice.hidden=false;noticeTimer=setTimeout(()=>{notice.hidden=true;},10000);};
+  const fail=(message)=>{failed=true;found=false;playbackGeneration++;gate(false);video.pause();charrito.setAttribute('visible',false);clearTimeout(noticeTimer);notice.hidden=true;say(message);};
   const ready=()=>{
     scene.object3D.background=null;
     if(scene.renderer) scene.renderer.setClearColor(0x000000,0);
@@ -96,33 +100,69 @@ if (window.AFRAME) {
     return;
   }
   if(scene.hasLoaded) ready(); else scene.addEventListener('loaded',ready,{once:true});
+  // Autoriza el audio y el mismo elemento de video durante el gesto de inicio.
+  // La ganancia permanece en cero hasta que se reconoce la imagen.
+  const unlockAudio=()=>{
+    if(!audioContext){
+      try {
+        const Context=window.AudioContext||window.webkitAudioContext;
+        if(Context){
+          audioContext=new Context();gain=audioContext.createGain();gain.gain.value=0;
+          mediaSource=audioContext.createMediaElementSource(video);
+          mediaSource.connect(gain);gain.connect(audioContext.destination);
+        }
+      } catch(e){if(!mediaSource){gain=null;audioContext=null;}}
+    }
+    if(audioContext && audioContext.state!=='running') audioContext.resume().then(()=>{if(found&&!video.paused){needsGesture=false;gate(true);say('');}}).catch(()=>{});
+  };
+  const playTarget=()=>{
+    const generation=++playbackGeneration;
+    video.muted=false;gate(true);
+    video.play().then(()=>{
+      if(generation!==playbackGeneration||!found||failed)return;
+      needsGesture=!!(audioContext&&audioContext.state!=='running');
+      say(needsGesture?'Toca la pantalla para escuchar el audio.':'');
+    }).catch(()=>{
+      if(generation!==playbackGeneration||!found||failed)return;
+      needsGesture=true;gate(false);video.muted=true;
+      video.play().then(()=>{if(generation===playbackGeneration&&found)say('Toca la pantalla para escuchar el audio.');}).catch(()=>{if(generation===playbackGeneration&&found)say('Toca la pantalla para iniciar la animación.');});
+    });
+  };
   start.addEventListener('click',()=>{
     if(started)return;
     if(!window.isSecureContext || !navigator.mediaDevices?.getUserMedia){intro.textContent='Abre esta página publicada con HTTPS para poder activar la cámara.';return;}
     started=true;start.disabled=true;screen.hidden=true;say('Preparando la cámara…');
-    video.muted=true;
-    // Inicia la reproducción dentro del gesto del usuario, para Safari.
-    video.play().then(()=>{if(!found)video.pause();}).catch(()=>{});
+    unlockAudio();gate(false);
+    video.muted=false;
+    // Con Web Audio, la precarga audible queda silenciada por la ganancia.
+    // Si no está disponible, no reproducir antes del reconocimiento.
+    if(gain)video.play().then(()=>{if(!found||failed)video.pause();}).catch(()=>{});
     try {Promise.resolve(scene.systems['mindar-image-system'].start()).catch(()=>fail('No se pudo iniciar AR. Revisa los permisos y recarga la página.'));}
     catch(e){fail('No se pudo iniciar AR. Revisa los permisos y recarga la página.');}
   });
   scene.addEventListener('arReady',()=>{
+    if(failed)return;
     scene.object3D.background=null;
     if(scene.renderer) scene.renderer.setClearColor(0x000000,0);
+    showNotice();
     if(!found)say('Enfoca la imagen de la exposición');
   });
   scene.addEventListener('arError',()=>fail('No se pudo activar AR. Comprueba los permisos de cámara y recarga.'));
   target.addEventListener('targetFound',()=>{
-    found=true;charrito.setAttribute('visible',true);sound.hidden=false;updateSound();say('');
+    if(!started||failed||found)return;
+    found=true;charrito.setAttribute('visible',true);say('');
     if(video.readyState>0)video.currentTime=0;
-    video.play().catch(()=>{if(!found)return;video.muted=true;updateSound();video.play().catch(()=>{if(found)say('Toca Activar sonido para iniciar el video');});});
+    playTarget();
   });
   target.addEventListener('targetLost',()=>{
-    found=false;charrito.setAttribute('visible',false);video.pause();sound.hidden=true;say('Vuelve a enfocar la imagen');
+    if(failed)return;
+    found=false;playbackGeneration++;needsGesture=false;gate(false);charrito.setAttribute('visible',false);video.pause();say('Vuelve a enfocar la imagen');
   });
-  sound.addEventListener('click',()=>{
-    if(!found)return;video.muted=!video.muted;updateSound();
-    video.play().then(()=>{if(found)say('');}).catch(()=>{video.muted=true;updateSound();if(found)say('El navegador bloqueó la reproducción. Toca de nuevo.');});
+  // Recurso excepcional para navegadores que bloquean el audio: tocar cualquier
+  // parte de la pantalla. No se añade un botón ni un control permanente.
+  document.addEventListener('click',()=>{
+    if(!started||!found||!needsGesture||failed)return;
+    unlockAudio();playTarget();
   });
   video.addEventListener('error',()=>{if(started)say('No se pudo cargar video_alpha.mp4. Comprueba el nombre del archivo.');else intro.textContent='No se pudo cargar video_alpha.mp4. Comprueba el nombre del archivo.';});
 })();
